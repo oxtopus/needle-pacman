@@ -1,0 +1,209 @@
+#!/usr/bin/env python3
+"""Natural language pacman/AUR helper powered by a finetuned Needle model.
+
+Usage:
+    needle-pacman "install ripgrep"
+    needle-pacman --dry-run "remove firefox recursively"
+    needle-pacman --json "search for a markdown editor"
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+from needle import load_checkpoint, generate, get_tokenizer, SimpleAttentionNetwork
+
+REPO_DIR = os.path.dirname(os.path.abspath(__file__))
+CHECKPOINT = os.path.join(REPO_DIR, "checkpoints", "needle_finetuned.pkl")
+
+TOOLS = json.dumps([
+    {
+        "name": "check_updates",
+        "description": "Check for available package updates from pacman",
+        "parameters": {}
+    },
+    {
+        "name": "install_package",
+        "description": "Install a package from the official repositories",
+        "parameters": {
+            "name": {"type": "string", "description": "Package name to install", "required": True},
+            "noconfirm": {"type": "boolean", "description": "Skip confirmation prompts", "required": False}
+        }
+    },
+    {
+        "name": "remove_package",
+        "description": "Remove a package from the system",
+        "parameters": {
+            "name": {"type": "string", "description": "Package name to remove", "required": True},
+            "recursive": {"type": "boolean", "description": "Also remove unneeded dependencies", "required": False}
+        }
+    },
+    {
+        "name": "search_packages",
+        "description": "Search the official Arch repositories for a package",
+        "parameters": {
+            "query": {"type": "string", "description": "Search term", "required": True}
+        }
+    },
+    {
+        "name": "search_aur",
+        "description": "Search the AUR for a package",
+        "parameters": {
+            "query": {"type": "string", "description": "Search term", "required": True}
+        }
+    },
+    {
+        "name": "package_info",
+        "description": "Show detailed information about an installed or available package",
+        "parameters": {
+            "name": {"type": "string", "description": "Package name", "required": True}
+        }
+    },
+])
+
+HANDLERS = {
+    "check_updates": lambda args: ["checkupdates"] if _have("checkupdates") else ["sudo", "pacman", "-Sy", "--print-format", "%n %v"],
+    "install_package": lambda args: ["sudo", "pacman", "-S"] + (["--noconfirm"] if args.get("noconfirm") else []) + [args["name"]],
+    "remove_package": lambda args: ["sudo", "pacman", "-R"] + (["-ns"] if args.get("recursive") else []) + [args["name"]],
+    "search_packages": lambda args: ["pacman", "-Ss", args["query"]],
+    "search_aur": lambda args: _aur_helper() + ["-Ss", args["query"]],
+    "package_info": lambda args: ["pacman", "-Si", args["name"]],
+}
+
+HELP_TEXT = {
+    "check_updates": "Check for available updates.",
+    "install_package": "Install packages from official repos.",
+    "remove_package": "Remove packages (--recursive to clean deps).",
+    "search_packages": "Search official repos.",
+    "search_aur": "Search the AUR.",
+    "package_info": "Show package details.",
+}
+
+
+def _have(cmd):
+    return subprocess.run(["which", cmd], capture_output=True).returncode == 0
+
+
+def _aur_helper():
+    for helper in ["paru", "yay"]:
+        if _have(helper):
+            return [helper]
+    print("\033[33mWarning: No AUR helper found (paru/yay). Install one to search the AUR.\033[0m", file=sys.stderr)
+    return ["echo", "No AUR helper installed."]
+
+
+def run_needle(query, checkpoint):
+    if not os.path.exists(checkpoint):
+        sys.exit(f"Checkpoint not found: {checkpoint}\nRun the finetuning steps in README.md first.")
+
+    params, config = load_checkpoint(checkpoint)
+    model = SimpleAttentionNetwork(config)
+    tokenizer = get_tokenizer()
+
+    result = generate(
+        model, params, tokenizer,
+        query, tools=TOOLS, stream=False, max_gen_len=256,
+    )
+    if isinstance(result, tuple):
+        result = result[0]
+    return result.strip()
+
+
+def parse_calls(text):
+    try:
+        calls = json.loads(text)
+        if isinstance(calls, dict):
+            calls = [calls]
+        return calls
+    except (json.JSONDecodeError, TypeError):
+        print(f"\033[31mFailed to parse model output:\033[0m {text}", file=sys.stderr)
+        return []
+
+
+def execute(calls, dry_run=False):
+    ran_anything = False
+    for call in calls:
+        name = call.get("name", "")
+        args = call.get("arguments", {})
+
+        handler = HANDLERS.get(name)
+        if not handler:
+            print(f"\033[33mUnknown tool: {name}\033[0m", file=sys.stderr)
+            continue
+
+        try:
+            cmd = handler(args)
+        except Exception as e:
+            print(f"\033[31mError building command for {name}: {e}\033[0m", file=sys.stderr)
+            continue
+
+        print(f"\n\033[1;36m→ {name}\033[0m  \033[2m{' '.join(cmd)}\033[0m")
+
+        if dry_run:
+            ran_anything = True
+            continue
+
+        if name in ("search_packages", "search_aur", "package_info", "check_updates"):
+            subprocess.run(cmd)
+            ran_anything = True
+            continue
+
+        print(f"  {HELP_TEXT.get(name, '')}")
+        try:
+            ans = input("  Execute? [y/N] ").strip().lower()
+        except (EOFError, KeyboardInterrupt):
+            print("\nCancelled.")
+            sys.exit(1)
+
+        if ans == "y":
+            subprocess.run(cmd)
+            ran_anything = True
+        else:
+            print("  Skipped.")
+
+    return ran_anything
+
+
+def main():
+    parser = argparse.ArgumentParser(
+        description="Natural language pacman/AUR helper powered by Needle",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog="""
+examples:
+  needle-pacman "install ripgrep"
+  needle-pacman "search for a terminal file manager"
+  needle-pacman --dry-run "remove firefox recursively"
+  needle-pacman "what does the neovim package look like?"
+  needle-pacman "any updates?"
+  needle-pacman --json "install zellij"
+        """,
+    )
+    parser.add_argument("query", nargs="?", help="Natural language request")
+    parser.add_argument("--checkpoint", default=CHECKPOINT, help="Path to finetuned checkpoint")
+    parser.add_argument("--dry-run", action="store_true", help="Print commands without executing")
+    parser.add_argument("--json", action="store_true", help="Output raw generated JSON without executing")
+    args = parser.parse_args()
+
+    if not args.query:
+        parser.print_help()
+        sys.exit(1)
+
+    result = run_needle(args.query, args.checkpoint)
+
+    if args.json:
+        print(result)
+        return
+
+    calls = parse_calls(result)
+    if not calls:
+        print("Model produced no valid tool calls.", file=sys.stderr)
+        sys.exit(1)
+
+    if not execute(calls, dry_run=args.dry_run):
+        print("No actions taken.", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    main()
