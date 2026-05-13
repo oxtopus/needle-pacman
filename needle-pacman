@@ -17,51 +17,10 @@ from needle import load_checkpoint, generate, get_tokenizer, SimpleAttentionNetw
 
 REPO_DIR = os.path.dirname(os.path.abspath(__file__))
 CHECKPOINT = os.path.join(REPO_DIR, "checkpoints", "needle_finetuned.pkl")
+TOOLS_PATH = os.path.join(REPO_DIR, "tools.json")
 
-TOOLS = json.dumps([
-    {
-        "name": "check_updates",
-        "description": "Check for available package updates from pacman",
-        "parameters": {}
-    },
-    {
-        "name": "install_package",
-        "description": "Install a package from the official repositories",
-        "parameters": {
-            "name": {"type": "string", "description": "Package name to install", "required": True},
-            "noconfirm": {"type": "boolean", "description": "Skip confirmation prompts", "required": False}
-        }
-    },
-    {
-        "name": "remove_package",
-        "description": "Remove a package from the system",
-        "parameters": {
-            "name": {"type": "string", "description": "Package name to remove", "required": True},
-            "recursive": {"type": "boolean", "description": "Also remove unneeded dependencies", "required": False}
-        }
-    },
-    {
-        "name": "search_packages",
-        "description": "Search the official Arch repositories for a package",
-        "parameters": {
-            "query": {"type": "string", "description": "Search term", "required": True}
-        }
-    },
-    {
-        "name": "search_aur",
-        "description": "Search the AUR for a package",
-        "parameters": {
-            "query": {"type": "string", "description": "Search term", "required": True}
-        }
-    },
-    {
-        "name": "package_info",
-        "description": "Show detailed information about an installed or available package",
-        "parameters": {
-            "name": {"type": "string", "description": "Package name", "required": True}
-        }
-    },
-])
+with open(TOOLS_PATH) as f:
+    TOOLS = json.dumps(json.load(f))
 
 HANDLERS = {
     "check_updates": lambda args: ["checkupdates"] if _have("checkupdates") else ["sudo", "pacman", "-Sy", "--print-format", "%n %v"],

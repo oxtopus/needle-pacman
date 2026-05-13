@@ -1,0 +1,72 @@
+[
+  {
+    "name": "check_updates",
+    "description": "Check for available package updates from pacman",
+    "parameters": {}
+  },
+  {
+    "name": "install_package",
+    "description": "Install a package from the official repositories",
+    "parameters": {
+      "name": {
+        "type": "string",
+        "description": "Package name to install",
+        "required": true
+      },
+      "noconfirm": {
+        "type": "boolean",
+        "description": "Skip confirmation prompts",
+        "required": false
+      }
+    }
+  },
+  {
+    "name": "remove_package",
+    "description": "Remove a package from the system",
+    "parameters": {
+      "name": {
+        "type": "string",
+        "description": "Package name to remove",
+        "required": true
+      },
+      "recursive": {
+        "type": "boolean",
+        "description": "Also remove unneeded dependencies",
+        "required": false
+      }
+    }
+  },
+  {
+    "name": "search_packages",
+    "description": "Search the official Arch repositories for a package",
+    "parameters": {
+      "query": {
+        "type": "string",
+        "description": "Search term",
+        "required": true
+      }
+    }
+  },
+  {
+    "name": "search_aur",
+    "description": "Search the AUR for a package",
+    "parameters": {
+      "query": {
+        "type": "string",
+        "description": "Search term",
+        "required": true
+      }
+    }
+  },
+  {
+    "name": "package_info",
+    "description": "Show detailed information about an installed or available package",
+    "parameters": {
+      "name": {
+        "type": "string",
+        "description": "Package name",
+        "required": true
+      }
+    }
+  }
+]
